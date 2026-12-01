@@ -1,0 +1,8 @@
+# 界面运行所需（抽帧 + 标注）
+flask
+opencv-python
+pillow
+numpy
+
+# 训练 / 评估脚本（tools/）还需要，按需自己装：
+# torch torchvision ultralytics scikit-learn pandas tqdm
