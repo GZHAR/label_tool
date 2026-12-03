@@ -201,6 +201,7 @@
 			<div class="radio-group" id="lp-posture">
 				<div class="radio-btn active" data-val="normal" onclick="selectRadio('lp-posture', this)">正常</div>
 				<div class="radio-btn" data-val="bad" onclick="selectRadio('lp-posture', this)">不良</div>
+				<div class="radio-btn" data-val="unknown" onclick="selectRadio('lp-posture', this)">无法判断</div>
 			</div>
 		</div>
 		<div class="mb-3" id="bad-reason-section">
@@ -211,6 +212,23 @@
 				<div class="check-btn" data-val="lean_forward" onclick="toggleCheck('lp-bad-reason', this)">俯身</div>
 				<div class="check-btn" data-val="side_lean" onclick="toggleCheck('lp-bad-reason', this)">侧身</div>
 			</div>
+		</div>
+		<div class="mb-3">
+			<label class="block text-[10px] text-white/30 uppercase tracking-wider mb-1.5">是否遮挡</label>
+			<div class="radio-group" id="lp-occluded">
+				<div class="radio-btn active" data-val="no" onclick="selectRadio('lp-occluded', this)">否</div>
+				<div class="radio-btn" data-val="yes" onclick="selectRadio('lp-occluded', this)">是</div>
+			</div>
+		</div>
+		<div class="mb-3" id="occluder-section" style="opacity:0.3;pointer-events:none;">
+			<label class="block text-[10px] text-white/30 uppercase tracking-wider mb-1.5">被什么挡住（多选）</label>
+			<div class="radio-group" id="lp-occluded-by">
+				<div class="check-btn" data-val="fan" onclick="toggleCheck('lp-occluded-by', this)">风扇</div>
+				<div class="check-btn" data-val="teacher" onclick="toggleCheck('lp-occluded-by', this)">老师</div>
+				<div class="check-btn" data-val="classmate" onclick="toggleCheck('lp-occluded-by', this)">其他同学</div>
+				<div class="check-btn" data-val="other" onclick="toggleCheck('lp-occluded-by', this)">其他</div>
+			</div>
+			<input id="lp-occluded-other" type="text" class="w-full bg-[#0f0f0f] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/80 mt-2" placeholder="其他：具体说明（可选）" oninput="onOccludedOtherInput(this)">
 		</div>
 		<div class="mb-3">
 			<label class="block text-[10px] text-white/30 uppercase tracking-wider mb-1.5">姿态点位</label>
@@ -700,16 +718,18 @@
 				frontCtx.fillStyle=fillColor;
 				frontCtx.fillRect(bb.x1,bb.y1,bb.x2-bb.x1,bb.y2-bb.y1);
 				frontCtx.strokeRect(bb.x1,bb.y1,bb.x2-bb.x1,bb.y2-bb.y1);
+				if(bb.occluded){frontCtx.setLineDash([6/(v.fitScale*v.scale),4/(v.fitScale*v.scale)]);frontCtx.strokeRect(bb.x1,bb.y1,bb.x2-bb.x1,bb.y2-bb.y1);frontCtx.setLineDash([]);}
 				if(sel){const hs=4/(v.fitScale*v.scale);frontCtx.fillStyle=baseColor;getResizeHandles(bb,0).forEach(h=>{frontCtx.fillRect(h.x-hs,h.y-hs,hs*2,hs*2);});}
 				const fs=Math.max(10,12/(v.fitScale*v.scale));
 				frontCtx.font=`${fs}px Inter, sans-serif`;
 				frontCtx.fillStyle=baseColor;
 				const sm={sitting_listening:'坐听',sitting_reading:'坐读',standing:'站',left_seat:'离'};
-				const pm={normal:'✓',bad:'✗'};
+				const pm={normal:'✓',bad:'✗',unknown:'?'};
+				const occTag=bb.occluded?'遮':'';
 				const kc=getKpCount(bb);
 				const kpTag=(kc.front+kc.back)>0?` [${kc.front}+${kc.back}]`:'';
 				const teacherTag=isTeacher?'👨‍🏫':'';
-				frontCtx.fillText(`${teacherTag}${bb.student_id} ${sm[bb.status]||''} ${pm[bb.posture]||''}${kpTag}`,bb.x1,bb.y1-4/(v.fitScale*v.scale));
+				frontCtx.fillText(`${teacherTag}${occTag}${bb.student_id} ${sm[bb.status]||''} ${pm[bb.posture]||''}${kpTag}`,bb.x1,bb.y1-4/(v.fitScale*v.scale));
 
 				if(bb.pose_keypoints&&Array.isArray(bb.pose_keypoints)){
 					const lw=1.5/(v.fitScale*v.scale);
@@ -894,7 +914,7 @@
 					const ex=Math.max(state.drawStart.x,state.drawCurrent.x),ey=Math.max(state.drawStart.y,state.drawCurrent.y);
 					if(ex-sx>5&&ey-sy>5){
 						pushUndo();
-						const bb={student_id:`S${String(state.nextStudentNum).padStart(2,'0')}`,x1:Math.round(sx),y1:Math.round(sy),x2:Math.round(ex),y2:Math.round(ey),back_bbox:null,status:'sitting_listening',posture:'normal',bad_reason:[],pose_keypoints:null,pose_keypoints_back:null,is_teacher:false,note:''};
+						const bb={student_id:`S${String(state.nextStudentNum).padStart(2,'0')}`,x1:Math.round(sx),y1:Math.round(sy),x2:Math.round(ex),y2:Math.round(ey),back_bbox:null,status:'sitting_listening',posture:'normal',bad_reason:[],pose_keypoints:null,pose_keypoints_back:null,is_teacher:false,note:'',occluded:false,occluded_by:[],occluded_other:'',occlusion:'none'};
 						state.bboxes.push(bb); state.selectedBboxIdx=state.bboxes.length-1; state.nextStudentNum++;
 						updateStudentList(); openLabelPanel(state.selectedBboxIdx);
 					}
@@ -1087,6 +1107,10 @@
 			setRadioValue('lp-status',bb.status||'sitting_listening');
 			setRadioValue('lp-posture',bb.posture||'normal');
 			setCheckValues('lp-bad-reason',bb.bad_reason||[]);
+			setRadioValue('lp-occluded',bb.occluded?'yes':'no');
+			setCheckValues('lp-occluded-by',bb.occluded_by||[]);
+			document.getElementById('lp-occluded-other').value=bb.occluded_other||'';
+			updateOccluderVisibility();
 			document.getElementById('lp-is-teacher').checked=!!bb.is_teacher;
 			document.getElementById('lp-note').value=bb.note||'';
 			updateBadReasonVisibility(); updateKpPanelInfo();
@@ -1104,7 +1128,8 @@
 		function selectRadio(g,el){
 			document.querySelectorAll(`#${g} .radio-btn`).forEach(b=>b.classList.remove('active'));
 			el.classList.add('active');
-			if(g==='lp-posture')updateBadReasonVisibility();
+			if(g==='lp-posture'&&el.dataset.val==='unknown'){const r0=document.querySelectorAll('#lp-occluded .radio-btn');r0.forEach(b=>b.classList.remove('active'));const y0=document.querySelector("#lp-occluded .radio-btn[data-val='yes']");if(y0)y0.classList.add('active');updateOccluderVisibility();}if(g==='lp-posture')updateBadReasonVisibility();
+			if(g==='lp-occluded')updateOccluderVisibility();
 			autoSaveLabel();
 		}
 		function getRadioValue(g){const a=document.querySelector(`#${g} .radio-btn.active`);return a?a.dataset.val:null;}
@@ -1112,6 +1137,8 @@
 		function toggleCheck(g,el){el.classList.toggle('active');autoSaveLabel();}
 		function getCheckValues(g){return Array.from(document.querySelectorAll(`#${g} .check-btn.active`)).map(b=>b.dataset.val);}
 		function setCheckValues(g,vs){document.querySelectorAll(`#${g} .check-btn`).forEach(b=>{b.classList.toggle('active',vs.includes(b.dataset.val));});}
+		function onOccludedOtherInput(el){const btn=document.querySelector("#lp-occluded-by .check-btn[data-val='other']");if(btn&&el.value.trim()&&!btn.classList.contains('active'))btn.classList.add('active');autoSaveLabel();}
+		function updateOccluderVisibility(){const o=getRadioValue('lp-occluded');document.getElementById('occluder-section').style.opacity=o==='yes'?'1':'0.3';document.getElementById('occluder-section').style.pointerEvents=o==='yes'?'auto':'none';}
 		function updateBadReasonVisibility(){const p=getRadioValue('lp-posture');document.getElementById('bad-reason-section').style.opacity=p==='bad'?'1':'0.3';document.getElementById('bad-reason-section').style.pointerEvents=p==='bad'?'auto':'none';}
 
 		function autoSaveLabel() {
@@ -1120,6 +1147,10 @@
 			bb.status=getRadioValue('lp-status')||'sitting_listening';
 			bb.posture=getRadioValue('lp-posture')||'normal';
 			bb.bad_reason=bb.posture==='bad'?getCheckValues('lp-bad-reason'):[];
+			bb.occluded = getRadioValue('lp-occluded')==='yes';
+			bb.occluded_by = bb.occluded?getCheckValues('lp-occluded-by'):[];
+			bb.occluded_other = bb.occluded?document.getElementById('lp-occluded-other').value.trim():'';
+			bb.occlusion = bb.occluded ? (bb.posture==='unknown'?'heavy':'partial') : 'none';
 			bb.is_teacher=document.getElementById('lp-is-teacher').checked;
 			bb.note=document.getElementById('lp-note').value;
 			const sel=document.getElementById('lp-student-id');
@@ -1143,6 +1174,10 @@
 			bb.status=getRadioValue('lp-status')||'sitting_listening';
 			bb.posture=getRadioValue('lp-posture')||'normal';
 			bb.bad_reason=bb.posture==='bad'?getCheckValues('lp-bad-reason'):[];
+			bb.occluded = getRadioValue('lp-occluded')==='yes';
+			bb.occluded_by = bb.occluded?getCheckValues('lp-occluded-by'):[];
+			bb.occluded_other = bb.occluded?document.getElementById('lp-occluded-other').value.trim():'';
+			bb.occlusion = bb.occluded ? (bb.posture==='unknown'?'heavy':'partial') : 'none';
 			bb.is_teacher=document.getElementById('lp-is-teacher').checked;
 			bb.note=document.getElementById('lp-note').value;
 			const sel=document.getElementById('lp-student-id');
@@ -1165,13 +1200,13 @@
 			const list=document.getElementById('student-list'); list.innerHTML='';
 			document.getElementById('student-count').textContent=state.bboxes.length;
 			const sm={sitting_listening:'坐-听说',sitting_reading:'坐-读写',standing:'站立',left_seat:'离席'};
-			const pm={normal:'正常',bad:'不良'};
+			const pm={normal:'正常',bad:'不良',unknown:'未判'};
 			state.bboxes.forEach((bb,idx)=>{
 				const chip=document.createElement('div');
 				chip.className=`student-chip mb-1 ${idx===state.selectedBboxIdx?'selected':''}`;
 				const info=document.createElement('span'); info.className='truncate';
 				const kc=getKpCount(bb); const kpTag=(kc.front+kc.back)>0?` ⚙${kc.front}+${kc.back}`:'';
-				info.textContent=`${bb.student_id} ${sm[bb.status]||''} ${pm[bb.posture]||''}${kpTag}`;
+				info.textContent=`${bb.student_id} ${sm[bb.status]||''} ${pm[bb.posture]||''}${bb.occluded?' 遮':''}${kpTag}`;
 				info.style.cursor='pointer';
 				info.onclick=()=>{state.selectedBboxIdx=idx;openLabelPanel(idx);renderFront();renderBack();updateStudentList();};
 				const arrowDiv=document.createElement('div'); arrowDiv.className='flex flex-col gap-0 shrink-0';
@@ -1208,7 +1243,8 @@
 					pose_keypoints:(bb.pose_keypoints&&Array.isArray(bb.pose_keypoints))?bb.pose_keypoints:null,
 					pose_keypoints_back:(bb.pose_keypoints_back&&Array.isArray(bb.pose_keypoints_back))?bb.pose_keypoints_back:null,
 					note:bb.note||'',
-					is_teacher:!!bb.is_teacher
+					is_teacher:!!bb.is_teacher,
+					occluded:!!bb.occluded, occluded_by:bb.occluded_by||[], occluded_other:bb.occluded_other||'', occlusion:bb.occlusion||'none'
 				}))
 			};
 			try{const r=await fetch('/annotate/api/save_annotation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({index:state.currentIndex,annotation:ann})});
@@ -1227,7 +1263,8 @@
 					pose_keypoints:(a.pose_keypoints&&Array.isArray(a.pose_keypoints))?a.pose_keypoints:null,
 					pose_keypoints_back:(a.pose_keypoints_back&&Array.isArray(a.pose_keypoints_back))?a.pose_keypoints_back:null,
 					note:a.note||'',
-					is_teacher:!!a.is_teacher
+					is_teacher:!!a.is_teacher,
+					occluded:!!a.occluded, occluded_by:a.occluded_by||[], occluded_other:a.occluded_other||'', occlusion:a.occlusion||'none'
 				}));state.annotationsLoaded[index]=true;
 			}else{state.annotations[index]=[];}}catch(e){console.error(e);state.annotations[index]=[];}
 		}
