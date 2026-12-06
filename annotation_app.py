@@ -166,6 +166,21 @@ def batch_status():
         statuses.append(os.path.exists(json_path))
     return jsonify({"statuses": statuses})
 
+@annotate_bp.route('/api/predict/<int:index>')
+def predict_frame(index):
+    """YOLO 预标注：对指定帧的前视角图片跑一次学生检测，返回框（原图像素坐标）"""
+    if not data_folder or not front_files:
+        return jsonify({"error": "请先选择数据文件夹"}), 400
+    if index < 0 or index >= len(front_files):
+        return jsonify({"error": "index out of range"}), 400
+
+    try:
+        from yolo_predict import predict_boxes
+        boxes = predict_boxes(front_files[index])
+        return jsonify({"boxes": boxes, "count": len(boxes)})
+    except Exception as e:
+        return jsonify({"error": f"{type(e).__name__}: {e}"}), 500
+
 app.register_blueprint(annotate_bp)
 
 def run_flask():

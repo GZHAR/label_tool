@@ -150,6 +150,7 @@
 					<div class="flex items-center gap-2">
 						<button class="btn text-[10px] px-3 py-1" onclick="prevFrame()">上一帧</button>
 						<button class="btn btn-primary text-[10px] px-3 py-1" onclick="copyPrevAnnotation()" title="复制上一帧 (C)">复制上帧</button>
+						<button class="btn text-[10px] px-3 py-1" onclick="yoloPreLabel(this)" title="用检测模型自动框出本帧学生">YOLO 预标注</button>
 						<button class="btn text-[10px] px-3 py-1" onclick="nextFrame()">下一帧</button>
 					</div>
 					<div class="flex items-center gap-2">
@@ -179,6 +180,7 @@
 			<span class="text-xs font-medium text-white/70" id="panel-title">学生 S01</span>
 			<button class="text-white/30 hover:text-white/60 text-sm cursor-pointer" onclick="closeLabelPanel()">&times;</button>
 		</div>
+		<div id="lp-auto-hint" class="hidden mb-2 px-2 py-1 rounded bg-[#f5c542]/10 border border-[#f5c542]/30 text-[10px] text-[#f5c542]">⚠ 该框由 YOLO 预生成，尚未复核</div>
 		<div class="mb-3">
 			<label class="block text-[10px] text-white/30 uppercase tracking-wider mb-1.5">学生编号</label>
 			<select id="lp-student-id" class="w-full bg-[#0f0f0f] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/80" onchange="onStudentIdChange()"></select>
@@ -711,12 +713,15 @@
 			state.bboxes.forEach((bb,idx)=>{
 				const sel=idx===state.selectedBboxIdx;
 				const isTeacher=!!bb.is_teacher;
-				const baseColor=isTeacher?'#e0564f':(sel?'#e6c84c':'#5a8c6f');
-				const fillColor=isTeacher?'rgba(224,86,79,0.16)':(sel?'rgba(230,200,76,0.12)':'rgba(90,140,111,0.08)');
-				frontCtx.strokeStyle=baseColor;
-				frontCtx.lineWidth=isTeacher?2.5/(v.fitScale*v.scale):2/(v.fitScale*v.scale);
+				const isAuto=!!bb.auto_generated;
+				const baseColor=isAuto?'#f5c518':(isTeacher?'#e0564f':'#5a8c6f');
+				const fillColor=isAuto?'rgba(245,197,24,0.14)':(isTeacher?'rgba(224,86,79,0.16)':'rgba(90,140,111,0.08)');
+				frontCtx.lineWidth=(isTeacher||isAuto)?2.5/(v.fitScale*v.scale):2/(v.fitScale*v.scale);
 				frontCtx.fillStyle=fillColor;
 				frontCtx.fillRect(bb.x1,bb.y1,bb.x2-bb.x1,bb.y2-bb.y1);
+				if(sel){frontCtx.strokeStyle='rgba(255,255,255,0.95)';frontCtx.lineWidth=4/(v.fitScale*v.scale);frontCtx.strokeRect(bb.x1,bb.y1,bb.x2-bb.x1,bb.y2-bb.y1);}
+				frontCtx.strokeStyle=baseColor;
+				if(sel&&!isTeacher&&!isAuto)frontCtx.lineWidth=2.5/(v.fitScale*v.scale);
 				frontCtx.strokeRect(bb.x1,bb.y1,bb.x2-bb.x1,bb.y2-bb.y1);
 				if(bb.occluded){frontCtx.setLineDash([6/(v.fitScale*v.scale),4/(v.fitScale*v.scale)]);frontCtx.strokeRect(bb.x1,bb.y1,bb.x2-bb.x1,bb.y2-bb.y1);frontCtx.setLineDash([]);}
 				if(sel){const hs=4/(v.fitScale*v.scale);frontCtx.fillStyle=baseColor;getResizeHandles(bb,0).forEach(h=>{frontCtx.fillRect(h.x-hs,h.y-hs,hs*2,hs*2);});}
@@ -729,7 +734,8 @@
 				const kc=getKpCount(bb);
 				const kpTag=(kc.front+kc.back)>0?` [${kc.front}+${kc.back}]`:'';
 				const teacherTag=isTeacher?'👨‍🏫':'';
-				frontCtx.fillText(`${teacherTag}${occTag}${bb.student_id} ${sm[bb.status]||''} ${pm[bb.posture]||''}${kpTag}`,bb.x1,bb.y1-4/(v.fitScale*v.scale));
+				const yoloTag=bb.auto_generated?'⚠':'';
+				frontCtx.fillText(`${teacherTag}${yoloTag}${occTag}${bb.student_id} ${sm[bb.status]||''} ${pm[bb.posture]||''}${kpTag}`,bb.x1,bb.y1-4/(v.fitScale*v.scale));
 
 				if(bb.pose_keypoints&&Array.isArray(bb.pose_keypoints)){
 					const lw=1.5/(v.fitScale*v.scale);
@@ -1104,10 +1110,11 @@
 			sorted.forEach(id=>{const o=document.createElement('option');o.value=id;o.textContent=id;if(id===bb.student_id)o.selected=true;sel.appendChild(o);});
 			const co=document.createElement('option');co.value='__custom__';co.textContent='✏️ 键入编号...';sel.appendChild(co);
 			const no=document.createElement('option');no.value='__new__';no.textContent='+ 新编号';sel.appendChild(no);
-			setRadioValue('lp-status',bb.status||'sitting_listening');
-			setRadioValue('lp-posture',bb.posture||'normal');
+			setRadioValue('lp-status',bb.status||'');
+			setRadioValue('lp-posture',bb.posture||'');
 			setCheckValues('lp-bad-reason',bb.bad_reason||[]);
-			setRadioValue('lp-occluded',bb.occluded?'yes':'no');
+			setRadioValue('lp-occluded',bb.occluded===true?'yes':(bb.occluded===false?'no':''));
+			document.getElementById('lp-auto-hint').classList.toggle('hidden',!bb.auto_generated);
 			setCheckValues('lp-occluded-by',bb.occluded_by||[]);
 			document.getElementById('lp-occluded-other').value=bb.occluded_other||'';
 			updateOccluderVisibility();
@@ -1144,13 +1151,15 @@
 		function autoSaveLabel() {
 			if(state.selectedBboxIdx<0) return;
 			const bb=state.bboxes[state.selectedBboxIdx]; if(!bb) return;
-			bb.status=getRadioValue('lp-status')||'sitting_listening';
-			bb.posture=getRadioValue('lp-posture')||'normal';
+			const sv=getRadioValue('lp-status'),pv=getRadioValue('lp-posture'),ov=getRadioValue('lp-occluded');
+			bb.status=sv||(bb.auto_generated?'':'sitting_listening');
+			bb.posture=pv||(bb.auto_generated?'':'normal');
 			bb.bad_reason=bb.posture==='bad'?getCheckValues('lp-bad-reason'):[];
-			bb.occluded = getRadioValue('lp-occluded')==='yes';
-			bb.occluded_by = bb.occluded?getCheckValues('lp-occluded-by'):[];
-			bb.occluded_other = bb.occluded?document.getElementById('lp-occluded-other').value.trim():'';
-			bb.occlusion = bb.occluded ? (bb.posture==='unknown'?'heavy':'partial') : 'none';
+			bb.occluded=ov==='yes'?true:(ov==='no'?false:null);
+			bb.occluded_by=bb.occluded?getCheckValues('lp-occluded-by'):[];
+			bb.occluded_other=bb.occluded?document.getElementById('lp-occluded-other').value.trim():'';
+			bb.occlusion=(bb.occluded==null)?'':(bb.occluded?(bb.posture==='unknown'?'heavy':'partial'):'none');
+			if(bb.auto_generated&&bb.status&&bb.posture){bb.auto_generated=false;const h=document.getElementById('lp-auto-hint');if(h)h.classList.add('hidden');}
 			bb.is_teacher=document.getElementById('lp-is-teacher').checked;
 			bb.note=document.getElementById('lp-note').value;
 			const sel=document.getElementById('lp-student-id');
@@ -1171,13 +1180,16 @@
 		function confirmLabel() {
 			if(state.selectedBboxIdx<0) return;
 			const bb=state.bboxes[state.selectedBboxIdx]; if(!bb) return;
-			bb.status=getRadioValue('lp-status')||'sitting_listening';
-			bb.posture=getRadioValue('lp-posture')||'normal';
+			const sv=getRadioValue('lp-status'),pv=getRadioValue('lp-posture'),ov=getRadioValue('lp-occluded');
+			bb.status=sv||(bb.auto_generated?'':'sitting_listening');
+			bb.posture=pv||(bb.auto_generated?'':'normal');
 			bb.bad_reason=bb.posture==='bad'?getCheckValues('lp-bad-reason'):[];
-			bb.occluded = getRadioValue('lp-occluded')==='yes';
-			bb.occluded_by = bb.occluded?getCheckValues('lp-occluded-by'):[];
-			bb.occluded_other = bb.occluded?document.getElementById('lp-occluded-other').value.trim():'';
-			bb.occlusion = bb.occluded ? (bb.posture==='unknown'?'heavy':'partial') : 'none';
+			bb.occluded=ov==='yes'?true:(ov==='no'?false:null);
+			bb.occluded_by=bb.occluded?getCheckValues('lp-occluded-by'):[];
+			bb.occluded_other=bb.occluded?document.getElementById('lp-occluded-other').value.trim():'';
+			bb.occlusion=(bb.occluded==null)?'':(bb.occluded?(bb.posture==='unknown'?'heavy':'partial'):'none');
+			if(bb.auto_generated&&bb.status&&bb.posture){bb.auto_generated=false;const h=document.getElementById('lp-auto-hint');if(h)h.classList.add('hidden');}
+			if(bb.auto_generated){alert('该框由 YOLO 预生成，请先选择「状态」和「坐姿」再确认');return;}
 			bb.is_teacher=document.getElementById('lp-is-teacher').checked;
 			bb.note=document.getElementById('lp-note').value;
 			const sel=document.getElementById('lp-student-id');
@@ -1206,7 +1218,7 @@
 				chip.className=`student-chip mb-1 ${idx===state.selectedBboxIdx?'selected':''}`;
 				const info=document.createElement('span'); info.className='truncate';
 				const kc=getKpCount(bb); const kpTag=(kc.front+kc.back)>0?` ⚙${kc.front}+${kc.back}`:'';
-				info.textContent=`${bb.student_id} ${sm[bb.status]||''} ${pm[bb.posture]||''}${bb.occluded?' 遮':''}${kpTag}`;
+				info.textContent=`${bb.student_id} ${sm[bb.status]||''} ${bb.posture?(pm[bb.posture]||''):'未核'}${bb.occluded?' 遮':''}${bb.auto_generated?' ⚠':''}${kpTag}`;
 				info.style.cursor='pointer';
 				info.onclick=()=>{state.selectedBboxIdx=idx;openLabelPanel(idx);renderFront();renderBack();updateStudentList();};
 				const arrowDiv=document.createElement('div'); arrowDiv.className='flex flex-col gap-0 shrink-0';
@@ -1244,11 +1256,45 @@
 					pose_keypoints_back:(bb.pose_keypoints_back&&Array.isArray(bb.pose_keypoints_back))?bb.pose_keypoints_back:null,
 					note:bb.note||'',
 					is_teacher:!!bb.is_teacher,
-					occluded:!!bb.occluded, occluded_by:bb.occluded_by||[], occluded_other:bb.occluded_other||'', occlusion:bb.occlusion||'none'
+					occluded:(bb.occluded===true?true:(bb.occluded===false?false:null)), occluded_by:bb.occluded_by||[], occluded_other:bb.occluded_other||'', occlusion:bb.occlusion||'',
+					...(bb.auto_generated?{auto_generated:true}:{})
 				}))
 			};
 			try{const r=await fetch('/annotate/api/save_annotation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({index:state.currentIndex,annotation:ann})});
 			const d=await r.json();if(d.success){state.annotations[state.currentIndex]=JSON.parse(JSON.stringify(state.bboxes));state.annotationsLoaded[state.currentIndex]=true;updateFrameListHighlight();showTimedToast('已保存','success');await loadBatchStatus();}else{showTimedToast('保存失败: '+(d.error||'未知错误'),'error');}}catch(e){console.error(e);showTimedToast('保存失败: '+e.message,'error');await loadBatchStatus();}
+		}
+
+		async function yoloPreLabel(btn){
+			if(!state.folderPath){ alert('请先选择数据文件夹'); return; }
+			const has=state.bboxes.length;
+			let clear=false;
+			if(has){
+				clear=confirm(`本帧已有 ${has} 个框。\n\n确定 = 清空后重新预标注\n取消 = 保留现有框，追加预标注结果`);
+			}
+			const oldText=btn?btn.textContent:'';
+			if(btn){btn.disabled=true;btn.textContent='识别中…';}
+			try{
+				const r=await fetch(`/annotate/api/predict/${state.currentIndex}`);
+				const d=await r.json();
+				if(!r.ok||d.error){showTimedToast('预标注失败: '+(d.error||('HTTP '+r.status)),'error');return;}
+				const boxes=d.boxes||[];
+				if(!boxes.length){showTimedToast('本帧未检测到学生','error');return;}
+				pushUndo();
+				if(clear){state.bboxes=[];state.selectedBboxIdx=-1;state.nextStudentNum=1;}
+				recalcNextStudentNum();
+				let n=state.nextStudentNum;
+				boxes.forEach(b=>{
+					state.bboxes.push({student_id:`S${String(n).padStart(2,'0')}`,x1:b.x1,y1:b.y1,x2:b.x2,y2:b.y2,
+						back_bbox:null,status:'',posture:'',bad_reason:[],pose_keypoints:null,
+						pose_keypoints_back:null,is_teacher:false,note:'',occluded:null,occluded_by:[],occluded_other:'',occlusion:'',auto_generated:true});
+					n++;
+				});
+				state.nextStudentNum=n;
+				state.selectedBboxIdx=-1;
+				renderFront();renderBack();updateStudentList();
+				showTimedToast(`预标注完成：${boxes.length} 个框（未复核），请逐个双击核对`,'success');
+			}catch(e){showTimedToast('预标注失败: '+e.message,'error');}
+			finally{if(btn){btn.disabled=false;btn.textContent=oldText;}}
 		}
 
 		async function loadBatchStatus(){try{const r=await fetch('/annotate/api/batch_status');const d=await r.json();d.statuses.forEach((done,i)=>{state.annotationsLoaded[i]=done;});updateFrameListHighlight();}catch(e){console.error(e);}}
@@ -1259,12 +1305,13 @@
 				state.annotations[index]=d.annotation.annotations.map(a=>({
 					student_id:a.student_id, x1:a.bbox[0], y1:a.bbox[1], x2:a.bbox[2], y2:a.bbox[3],
 					back_bbox:a.back_bbox?{x1:a.back_bbox[0],y1:a.back_bbox[1],x2:a.back_bbox[2],y2:a.back_bbox[3]}:null,
-					status:a.status, posture:a.posture, bad_reason:a.bad_reason||[],
+					status:a.status||'', posture:a.posture||'', bad_reason:a.bad_reason||[],
 					pose_keypoints:(a.pose_keypoints&&Array.isArray(a.pose_keypoints))?a.pose_keypoints:null,
 					pose_keypoints_back:(a.pose_keypoints_back&&Array.isArray(a.pose_keypoints_back))?a.pose_keypoints_back:null,
 					note:a.note||'',
 					is_teacher:!!a.is_teacher,
-					occluded:!!a.occluded, occluded_by:a.occluded_by||[], occluded_other:a.occluded_other||'', occlusion:a.occlusion||'none'
+					occluded:(typeof a.occluded==='boolean'?a.occluded:null), occluded_by:a.occluded_by||[], occluded_other:a.occluded_other||'', occlusion:a.occlusion||'',
+					auto_generated:!!a.auto_generated
 				}));state.annotationsLoaded[index]=true;
 			}else{state.annotations[index]=[];}}catch(e){console.error(e);state.annotations[index]=[];}
 		}
